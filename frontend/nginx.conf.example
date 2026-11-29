@@ -1,0 +1,69 @@
+# Mẫu cấu hình nginx thay cho frontend/serve.py (cùng vai trò: phục vụ giao diện tĩnh, chuyển /api/ về backend).
+# CHƯA kiểm thử trên nginx thật trong dự án này (môi trường phát triển không có nginx). Bên triển khai phải thử và rà soát trước khi dùng.
+# Sửa tên miền, đường dẫn chứng chỉ, đường dẫn thư mục web.
+#
+# Backend chạy:  python -m app --api-only --host 127.0.0.1 --port 8080 --behind-tls-proxy --trusted-proxy 127.0.0.1
+
+server {
+    listen 80;
+    server_name ketoan.example.vn;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ketoan.example.vn;
+
+    ssl_certificate     /etc/ssl/ketoan/fullchain.pem;
+    ssl_certificate_key /etc/ssl/ketoan/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    server_tokens off;
+    client_max_body_size 2m;        # bằng trần của backend
+    client_body_timeout   30s;      # chống gửi chậm
+    client_header_timeout 30s;
+
+    # Tiêu đề an ninh (khớp với backend và frontend/serve.py)
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Cross-Origin-Resource-Policy "same-origin" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    # Giao diện tĩnh. Chỉ phục vụ tệp phẳng trong thư mục web (không liệt kê thư mục).
+    location / {
+        root /srv/ketoan/frontend/web;
+        index index.html;
+        autoindex off;
+        add_header Cache-Control "no-cache" always;
+        # add_header trong location xóa các add_header ở cấp server, nên lặp lại các tiêu đề an ninh nếu thêm bất kỳ add_header nào ở đây
+        # (nginx kế thừa theo kiểu "tất cả hoặc không có gì"). Cách gọn hơn: dùng include snippets/ketoan-headers.conf ở cả hai nơi.
+        add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+        add_header Cross-Origin-Opener-Policy "same-origin" always;
+        add_header Cross-Origin-Resource-Policy "same-origin" always;
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        limit_except GET { deny all; }
+    }
+
+    # API: chuyển về backend. Giữ nguyên Host (gồm cả cổng) để backend so Origin với Host; đặt lại X-Forwarded-For.
+    location /api/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;      # đặt lại, KHÔNG dùng $proxy_add_x_forwarded_for (nó giữ giá trị máy khách gửi)
+        proxy_request_buffering on;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 60s;
+        proxy_redirect off;
+        # Phản hồi của backend đã có đủ tiêu đề an ninh: không thêm lại ở đây.
+    }
+}
